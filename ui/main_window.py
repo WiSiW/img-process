@@ -14,14 +14,16 @@ from PyQt6.QtWidgets import (
     QSplitter, QScrollArea, QGridLayout, QSizePolicy,
     QDialog, QLineEdit, QSpinBox, QDoubleSpinBox,
     QComboBox, QDialogButtonBox, QGroupBox, QSlider,
-    QProgressBar, QApplication, QScrollBar
+    QProgressBar, QApplication, QScrollBar, QColorDialog,
+    QWidgetAction
 )
 from PyQt6.QtGui import QAction, QIcon, QKeySequence, QPixmap, QColor
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread
 
 from ui.image_view import ImageViewWidget, ImageInfoWidget
 from ui.history_dialog import HistoryViewerDialog, ImageDetailDialog
-from core.image_processor import ImageProcessor, FilterType, EdgeType, MorphType, ColorSpace
+from core.image_processor import ImageProcessor
+from core.operations import FilterType, EdgeType, MorphType, ColorSpace
 from core.history_manager import HistoryManager
 from translations.i18n import _, t, get_available_languages, set_language, get_language
 
@@ -175,6 +177,7 @@ class MainWindow(QMainWindow):
 
         self.history_manager = HistoryManager()
         self.current_file_path: str = None
+        self._detected_text_regions: list = []  # Store detected text regions for OCR
 
         self._setup_ui()
         self._create_menus()
@@ -434,6 +437,34 @@ class MainWindow(QMainWindow):
         advanced_group.setLayout(advanced_layout)
         button_layout.addWidget(advanced_group)
 
+        # OCR Text Processing
+        ocr_group = QGroupBox(_("OCR Text Processing"))
+        ocr_group.setStyleSheet(color_group.styleSheet())
+        ocr_layout = QGridLayout()
+
+        self.btn_ocr_denoise = ProcessingButton("OCR Denoise", "Denoise for OCR")
+        self.btn_ocr_denoise.clicked.connect(self._apply_ocr_denoise)
+        ocr_layout.addWidget(self.btn_ocr_denoise, 0, 0)
+
+        self.btn_ocr_binarize = ProcessingButton("OCR Binarize", "Binarize for OCR")
+        self.btn_ocr_binarize.clicked.connect(self._apply_ocr_binarize)
+        ocr_layout.addWidget(self.btn_ocr_binarize, 0, 1)
+
+        self.btn_ocr_detect = ProcessingButton("Text Detection", "Detect text regions")
+        self.btn_ocr_detect.clicked.connect(self._apply_ocr_detect)
+        ocr_layout.addWidget(self.btn_ocr_detect, 1, 0)
+
+        self.btn_ocr_deskew = ProcessingButton("Deskew", "Deskew text image")
+        self.btn_ocr_deskew.clicked.connect(self._apply_ocr_deskew)
+        ocr_layout.addWidget(self.btn_ocr_deskew, 1, 1)
+
+        self.btn_ocr_recognize = ProcessingButton("OCR Recognize", "Recognize text")
+        self.btn_ocr_recognize.clicked.connect(self._apply_ocr_recognize)
+        ocr_layout.addWidget(self.btn_ocr_recognize, 2, 0, 1, 2)
+
+        ocr_group.setLayout(ocr_layout)
+        button_layout.addWidget(ocr_group)
+
         button_layout.addStretch()
         scroll.setWidget(button_container)
         layout.addWidget(scroll, 1)
@@ -529,12 +560,12 @@ class MainWindow(QMainWindow):
 
         self.zoom_in_action = QAction(_("Zoom In"), self)
         self.zoom_in_action.setShortcut(QKeySequence("Ctrl++"))
-        self.zoom_in_action.triggered.connect(self.image_view.zoom_in)
+        self.zoom_in_action.triggered.connect(lambda checked: self.image_view.zoom_in())
         view_menu.addAction(self.zoom_in_action)
 
         self.zoom_out_action = QAction(_("Zoom Out"), self)
         self.zoom_out_action.setShortcut(QKeySequence("Ctrl+-"))
-        self.zoom_out_action.triggered.connect(self.image_view.zoom_out)
+        self.zoom_out_action.triggered.connect(lambda checked: self.image_view.zoom_out())
         view_menu.addAction(self.zoom_out_action)
 
         view_menu.addSeparator()
@@ -554,6 +585,7 @@ class MainWindow(QMainWindow):
 
     def _create_toolbar(self):
         """Create toolbar."""
+        # Main toolbar
         toolbar = QToolBar(_("Main Toolbar"))
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
@@ -567,6 +599,212 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addAction(self.history_action)
 
+        # Tools toolbar
+        self._create_tools_toolbar()
+
+    def _create_tools_toolbar(self):
+        """Create tools toolbar for drawing, crop, and eraser."""
+        tools_toolbar = QToolBar(_("Tools"))
+        tools_toolbar.setMovable(False)
+        self.addToolBar(tools_toolbar)
+
+        # Crop/Screenshot tool
+        print(_("Crop"))
+        self.crop_action = QAction(_("Crop"), self)
+        self.crop_action.setCheckable(True)
+        self.crop_action.setToolTip(_("Select region to crop"))
+        self.crop_action.triggered.connect(self._on_crop_tool)
+        tools_toolbar.addAction(self.crop_action)
+
+        tools_toolbar.addSeparator()
+
+        # Draw tool
+        self.draw_action = QAction(_("Draw"), self)
+        self.draw_action.setCheckable(True)
+        self.draw_action.setToolTip(_("Draw on image"))
+        self.draw_action.triggered.connect(self._on_draw_tool)
+        tools_toolbar.addAction(self.draw_action)
+
+        # Brush size selector
+        self.brush_size_combo = QComboBox()
+        self.brush_size_combo.setToolTip(_("Brush size"))
+        for size in ImageViewWidget.BRUSH_SIZES:
+            self.brush_size_combo.addItem(f"{size}px", size)
+        self.brush_size_combo.setCurrentIndex(2)  # Default 4px
+        self.brush_size_combo.currentIndexChanged.connect(self._on_brush_size_changed)
+        tools_toolbar.addWidget(self.brush_size_combo)
+
+        # Color buttons
+        self.color_buttons = []
+        for i, color in enumerate(ImageViewWidget.DRAW_COLORS):
+            btn = QPushButton()
+            btn.setFixedSize(24, 24)
+            btn.setStyleSheet(f"background-color: {color.name()}; border: 2px solid #888888;")
+            btn.setToolTip(_("Select color"))
+            btn.clicked.connect(lambda checked, idx=i: self._on_color_selected(idx))
+            tools_toolbar.addWidget(btn)
+            self.color_buttons.append(btn)
+
+        # Custom color button
+        self.custom_color_btn = QPushButton("...")
+        self.custom_color_btn.setFixedSize(24, 24)
+        self.custom_color_btn.setToolTip(_("Custom color"))
+        self.custom_color_btn.clicked.connect(self._on_custom_color)
+        tools_toolbar.addWidget(self.custom_color_btn)
+
+        # Highlight current color (default: first)
+        self._selected_color_index = 0
+        self._update_color_buttons()
+
+        tools_toolbar.addSeparator()
+
+        # Eraser tool
+        self.eraser_action = QAction(_("Eraser"), self)
+        self.eraser_action.setCheckable(True)
+        self.eraser_action.setToolTip(_("Eraser tool"))
+        self.eraser_action.triggered.connect(self._on_eraser_tool)
+        tools_toolbar.addAction(self.eraser_action)
+
+        # Eraser size
+        self.eraser_size_combo = QComboBox()
+        self.eraser_size_combo.setToolTip(_("Eraser size"))
+        for size in [8, 16, 24, 32, 48, 64, 96]:
+            self.eraser_size_combo.addItem(f"{size}px", size)
+        self.eraser_size_combo.setCurrentIndex(1)  # Default 16px
+        self.eraser_size_combo.currentIndexChanged.connect(self._on_eraser_size_changed)
+        tools_toolbar.addWidget(self.eraser_size_combo)
+
+        tools_toolbar.addSeparator()
+
+        # Clear drawings button
+        self.clear_draw_action = QAction(_("Clear Draw"), self)
+        self.clear_draw_action.setToolTip(_("Clear all drawings"))
+        self.clear_draw_action.triggered.connect(self._on_clear_drawings)
+        tools_toolbar.addAction(self.clear_draw_action)
+
+        tools_toolbar.addSeparator()
+
+        # Connect image_view crop buttons
+        self.image_view.crop_confirm_btn.clicked.connect(self._on_crop_confirmed)
+        self.image_view.crop_cancel_btn.clicked.connect(self._on_crop_cancelled)
+
+        # Connect signals
+        self.image_view.crop_completed.connect(self._on_crop_completed)
+        self.image_view.crop_rect_ready.connect(self._update_crop_buttons_visibility)
+        self.image_view.drawing_completed.connect(self._on_drawing_completed)
+
+        print(f"DEBUG: Tools toolbar setup complete")
+
+    def _on_crop_tool(self, checked):
+        """Handle crop tool activation."""
+        if checked:
+            self.draw_action.setChecked(False)
+            self.eraser_action.setChecked(False)
+            self.image_view.set_mode(ImageViewWidget.MODE_CROP)
+            # Show confirm/cancel buttons
+            self._update_crop_buttons_visibility()
+        else:
+            self.image_view.set_mode(ImageViewWidget.MODE_VIEW)
+            self.image_view.cancel_crop()
+            # Hide confirm/cancel buttons
+            self._update_crop_buttons_visibility()
+
+    def _update_crop_buttons_visibility(self):
+        """Update crop button visibility based on crop state."""
+        has_crop_rect = self.image_view._crop_rect_final is not None
+        is_crop_mode = self.crop_action.isChecked()
+
+        # Show/hide buttons in image view
+        self.image_view.show_crop_buttons(is_crop_mode)
+        # Enable confirm button only when rect exists
+        self.image_view.set_crop_confirm_enabled(has_crop_rect)
+
+    def _on_crop_confirmed(self):
+        """Handle crop confirmation."""
+        if self.image_view._crop_rect_final:
+            self.image_view.apply_crop()
+            self.crop_action.setChecked(False)
+            self.image_view.set_mode(ImageViewWidget.MODE_VIEW)
+            self._update_crop_buttons_visibility()
+
+    def _on_crop_cancelled(self):
+        """Handle crop cancellation."""
+        self.image_view.cancel_crop()
+        self._update_crop_buttons_visibility()
+
+    def _on_crop_completed(self, crop_rect):
+        """Handle crop completion."""
+        # Save to history
+        image = self.image_view.get_image()
+        if image is not None:
+            self.history_manager.add_operation(image, _("Crop"),
+                f"Cropped to {image.shape[1]}x{image.shape[0]}")
+            self.statusbar.showMessage(_("Crop applied"))
+
+    def _on_draw_tool(self, checked):
+        """Handle draw tool activation."""
+        if checked:
+            self.crop_action.setChecked(False)
+            self.eraser_action.setChecked(False)
+            self.image_view.set_mode(ImageViewWidget.MODE_DRAW)
+        else:
+            self.image_view.set_mode(ImageViewWidget.MODE_VIEW)
+
+    def _on_eraser_tool(self, checked):
+        """Handle eraser tool activation."""
+        if checked:
+            self.crop_action.setChecked(False)
+            self.draw_action.setChecked(False)
+            self.image_view.set_mode(ImageViewWidget.MODE_ERASER)
+        else:
+            self.image_view.set_mode(ImageViewWidget.MODE_VIEW)
+
+    def _on_brush_size_changed(self, index):
+        """Handle brush size change."""
+        self.image_view.set_brush_size(index)
+
+    def _on_color_selected(self, index):
+        """Handle color selection."""
+        self._selected_color_index = index
+        self.image_view.set_color(index)
+        self._update_color_buttons()
+
+    def _update_color_buttons(self):
+        """Update color button styles to show selection."""
+        for i, btn in enumerate(self.color_buttons):
+            color = ImageViewWidget.DRAW_COLORS[i]
+            if i == self._selected_color_index:
+                btn.setStyleSheet(f"background-color: {color.name()}; border: 3px solid #ffffff;")
+            else:
+                btn.setStyleSheet(f"background-color: {color.name()}; border: 2px solid #888888;")
+
+    def _on_custom_color(self):
+        """Handle custom color selection."""
+        color = QColorDialog.getColor(self.image_view.get_color(), self)
+        if color.isValid():
+            self.image_view.set_custom_color(color)
+            self.color_buttons[self._selected_color_index].setStyleSheet(
+                f"background-color: {color.name()}; border: 3px solid #ffffff;")
+
+    def _on_eraser_size_changed(self, index):
+        """Handle eraser size change."""
+        size = self.eraser_size_combo.currentData()
+        self.image_view.set_eraser_size(size)
+
+    def _on_clear_drawings(self):
+        """Clear all drawings."""
+        self.image_view.clear_drawings()
+        self.statusbar.showMessage(_("Drawings cleared"))
+
+    def _on_drawing_completed(self):
+        """Handle drawing completion."""
+        # Save drawn image to history
+        image = self.image_view.get_image()
+        if image is not None:
+            self.history_manager.add_operation(image.copy(), _("Draw"),
+                _("Drawing applied"))
+            self.statusbar.showMessage(_("Drawing saved"))
+
     def _create_statusbar(self):
         """Create status bar."""
         self.statusbar = QStatusBar()
@@ -577,15 +815,23 @@ class MainWindow(QMainWindow):
         """Connect signals."""
         self.history_manager.register_observer(self._on_history_changed)
 
+    def resizeEvent(self, event):
+        """Handle resize event to update crop button position."""
+        super().resizeEvent(event)
+        if hasattr(self, 'image_view') and self.image_view:
+            self.image_view.update_crop_buttons_position()
+
     def _on_history_changed(self):
         """Handle history changes."""
-        self._update_ui_state()
-        # Update image display
+        # Update image display first
         current_image = self.history_manager.get_current_image()
         if current_image is not None:
             self.image_view.set_image(current_image)
+            self.image_view.fit_to_window()
             info = ImageProcessor.get_image_info(current_image)
             self.image_info.update_info(info)
+        # Then update UI state (after image is set)
+        self._update_ui_state()
 
     def _update_ui_state(self):
         """Update UI state based on current conditions."""
@@ -602,6 +848,16 @@ class MainWindow(QMainWindow):
         self.zoom_out_action.setEnabled(has_image)
         self.history_action.setEnabled(has_image)
 
+        # Enable/disable tool actions
+        self.crop_action.setEnabled(has_image)
+        self.draw_action.setEnabled(has_image)
+        self.eraser_action.setEnabled(has_image)
+        self.clear_draw_action.setEnabled(has_image)
+
+        # Update crop buttons visibility and state
+        if has_image:
+            self._update_crop_buttons_visibility()
+
         # Enable/disable processing buttons
         processing_buttons = [
             self.btn_gray, self.btn_hsv, self.btn_lab, self.btn_invert,
@@ -610,7 +866,9 @@ class MainWindow(QMainWindow):
             self.btn_canny, self.btn_sobel, self.btn_laplacian, self.btn_scharr,
             self.btn_erode, self.btn_dilate, self.btn_open, self.btn_close,
             self.btn_brightness, self.btn_threshold, self.btn_rotate, self.btn_flip,
-            self.btn_resize, self.btn_noise, self.btn_bg_blur, self.btn_save
+            self.btn_resize, self.btn_noise, self.btn_bg_blur, self.btn_save,
+            self.btn_ocr_denoise, self.btn_ocr_binarize, self.btn_ocr_detect,
+            self.btn_ocr_deskew, self.btn_ocr_recognize
         ]
         for btn in processing_buttons:
             btn.setEnabled(has_image)
@@ -620,11 +878,13 @@ class MainWindow(QMainWindow):
 
     def _open_image(self):
         """Open an image file."""
-        file_path, _ = QFileDialog.getOpenFileName(
+        dialog_title = _("Open Image")
+        file_filter = f"{_('Images')} (*.png *.jpg *.jpeg *.bmp *.tiff *.tif *.webp);;{_('All Files')} (*)"
+        file_path, a = QFileDialog.getOpenFileName(
             self,
-            _("Open Image"),
+            dialog_title,
             "",
-            f"{_('Images')} (*.png *.jpg *.jpeg *.bmp *.tiff *.tif *.webp);;{_('All Files')} (*)"
+            file_filter
         )
 
         if file_path:
@@ -691,6 +951,103 @@ class MainWindow(QMainWindow):
         dialog = HistoryViewerDialog(self.history_manager, self)
         dialog.exec()
 
+    def _retranslate_ui(self):
+        """Update all UI text after language change."""
+        # Update window title
+        self.setWindowTitle(_("PyQt6 Image Processor"))
+
+        # Update menu titles
+        menubar = self.menuBar()
+        for menu in menubar.findChildren(QMenu):
+            if menu.title() == "File" or menu.title() == "文件":
+                menu.setTitle(_("File"))
+            elif menu.title() == "Edit" or menu.title() == "编辑":
+                menu.setTitle(_("Edit"))
+            elif menu.title() == "View" or menu.title() == "视图":
+                menu.setTitle(_("View"))
+            elif menu.title() == "Help" or menu.title() == "帮助":
+                menu.setTitle(_("Help"))
+
+        # Update actions
+        self.open_action.setText(_("Open Image..."))
+        self.save_action.setText(_("Save"))
+        self.save_as_action.setText(_("Save As..."))
+        self.lang_action.setText(_("Switch Language"))
+        self.fit_action.setText(_("Fit to Window"))
+        self.reset_zoom_action.setText(_("Reset Zoom"))
+        self.zoom_in_action.setText(_("Zoom In"))
+        self.zoom_out_action.setText(_("Zoom Out"))
+        self.history_action.setText(_("View History..."))
+
+        # Update toolbar
+        toolbar = self.findChild(QToolBar)
+        if toolbar:
+            toolbar.setWindowTitle(_("Main Toolbar"))
+
+        # Update status bar
+        self.statusbar.showMessage(_("Ready"))
+
+        # Update buttons
+        self.btn_undo.setText(_("Undo"))
+        self.btn_redo.setText(_("Redo"))
+        self.btn_save.setText(_("Save Image"))
+
+        # Update group box titles (by finding them)
+        for group in self.findChildren(QGroupBox):
+            title = group.title()
+            if title in ["Color Operations", "颜色操作"]:
+                group.setTitle(_("Color Operations"))
+            elif title in ["Filters", "滤镜"]:
+                group.setTitle(_("Filters"))
+            elif title in ["Edge Detection", "边缘检测"]:
+                group.setTitle(_("Edge Detection"))
+            elif title in ["Morphological Operations", "形态学操作"]:
+                group.setTitle(_("Morphological Operations"))
+            elif title in ["Adjustments", "调整"]:
+                group.setTitle(_("Adjustments"))
+            elif title in ["Advanced", "高级"]:
+                group.setTitle(_("Advanced"))
+
+        # Update processing buttons
+        self.btn_gray.setText(_("Grayscale"))
+        self.btn_hsv.setText(_("HSV"))
+        self.btn_lab.setText(_("LAB"))
+        self.btn_invert.setText(_("Invert"))
+        self.btn_sepia.setText(_("Sepia"))
+        self.btn_cartoon.setText(_("Cartoon"))
+        self.btn_blur.setText(_("Gaussian Blur"))
+        self.btn_median.setText(_("Median"))
+        self.btn_sharpen.setText(_("Sharpen"))
+        self.btn_emboss.setText(_("Emboss"))
+        self.btn_bilateral.setText(_("Bilateral"))
+        self.btn_hist_eq.setText(_("Hist Equalize"))
+        self.btn_canny.setText(_("Canny"))
+        self.btn_sobel.setText(_("Sobel"))
+        self.btn_laplacian.setText(_("Laplacian"))
+        self.btn_scharr.setText(_("Scharr"))
+        self.btn_erode.setText(_("Erosion"))
+        self.btn_dilate.setText(_("Dilation"))
+        self.btn_open.setText(_("Opening"))
+        self.btn_close.setText(_("Closing"))
+        self.btn_brightness.setText(_("Brightness"))
+        self.btn_threshold.setText(_("Threshold"))
+
+        # Update OCR group box
+        for group in self.findChildren(QGroupBox):
+            if group.title() in ["OCR Text Processing", "OCR文字处理"]:
+                group.setTitle(_("OCR Text Processing"))
+
+        self.btn_ocr_denoise.setText(_("OCR Denoise"))
+        self.btn_ocr_binarize.setText(_("OCR Binarize"))
+        self.btn_ocr_detect.setText(_("Text Detection"))
+        self.btn_ocr_deskew.setText(_("Deskew"))
+        self.btn_ocr_recognize.setText(_("OCR Recognize"))
+        self.btn_rotate.setText(_("Rotate"))
+        self.btn_flip.setText(_("Flip"))
+        self.btn_resize.setText(_("Resize"))
+        self.btn_noise.setText(_("Add Noise"))
+        self.btn_bg_blur.setText(_("BG Blur"))
+
     def _switch_language(self):
         """Switch application language."""
         dialog = LanguageDialog(self)
@@ -698,7 +1055,9 @@ class MainWindow(QMainWindow):
             new_lang = dialog.get_selected_language()
             if new_lang != get_language():
                 set_language(new_lang)
-                QMessageBox.information(self, _("Language"), _("Language changed. Please restart the application to apply changes."))
+                self._retranslate_ui()
+                QMessageBox.information(self, _("Language"),
+                    _("Language changed successfully."))
 
     def _show_about(self):
         """Show about dialog."""
@@ -1095,4 +1454,123 @@ class MainWindow(QMainWindow):
                 image, values["Blur Strength"]
             )
             self.history_manager.add_operation(result, _("BG Blur"), description)
+            self.statusbar.showMessage(f"{_('Applied')}: {description}")
+
+    # ========== OCR Text Processing Methods ==========
+
+    def _apply_ocr_denoise(self):
+        """Apply denoising for OCR."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            return
+
+        dialog = ParameterDialog("OCR Denoise", [
+            {"name": "Strength", "type": "int", "min": 1, "max": 30, "default": 10}
+        ], self)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.get_values()
+            result, description = ImageProcessor.denoise_for_ocr(
+                image, values["Strength"]
+            )
+            self.history_manager.add_operation(result, _("OCR Denoise"), description)
+            self.statusbar.showMessage(f"{_('Applied')}: {description}")
+
+    def _apply_ocr_binarize(self):
+        """Apply binarization for OCR."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            return
+
+        dialog = ParameterDialog("OCR Binarize", [
+            {"name": "Method", "type": "choice",
+             "choices": ["otsu", "adaptive_mean", "adaptive_gaussian", "sauvola"],
+             "default": "otsu"},
+            {"name": "Block Size", "type": "int", "min": 3, "max": 51, "default": 11}
+        ], self)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.get_values()
+            result, description = ImageProcessor.binarize_for_ocr(
+                image, values["Method"], values["Block Size"], 2
+            )
+            self.history_manager.add_operation(result, _("OCR Binarize"), description)
+            self.statusbar.showMessage(f"{_('Applied')}: {description}")
+
+    def _apply_ocr_detect(self):
+        """Detect text regions."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            return
+
+        dialog = ParameterDialog("Text Detection", [
+            {"name": "Min Area", "type": "int", "min": 10, "max": 1000, "default": 100},
+            {"name": "Max Regions", "type": "int", "min": 1, "max": 50, "default": 20}
+        ], self)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.get_values()
+            result, regions, description = ImageProcessor.detect_text_regions(
+                image, values["Min Area"], values["Max Regions"]
+            )
+
+            # Store regions for later cropping
+            self._detected_text_regions = regions
+
+            self.history_manager.add_operation(result, _("Text Detection"), description)
+            self.statusbar.showMessage(f"{_('Applied')}: {description} - {len(regions)} regions found")
+
+    def _apply_ocr_deskew(self):
+        """Deskew text image."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            return
+
+        result, description = ImageProcessor.deskew_text(image)
+        self.history_manager.add_operation(result, _("Deskew"), description)
+        self.statusbar.showMessage(f"{_('Applied')}: {description}")
+
+    def _apply_ocr_recognize(self):
+        """Recognize text using OCR."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            return
+
+        dialog = ParameterDialog("OCR Recognize", [
+            {"name": "Engine", "type": "choice",
+             "choices": ["easyocr", "tesseract", "paddle"],
+             "default": "easyocr"},
+            {"name": "Language", "type": "choice",
+             "choices": ["ch_sim+en", "en", "ch_sim"],
+             "default": "ch_sim+en"}
+        ], self)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.get_values()
+            self.statusbar.showMessage(_("Running OCR..."))
+
+            text, result_image, description = ImageProcessor.recognize_text(
+                image, values["Engine"], values["Language"]
+            )
+
+            # Save result image
+            self.history_manager.add_operation(result_image, _("OCR Recognize"), description)
+
+            # Show recognized text in a dialog
+            from PyQt6.QtWidgets import QTextEdit
+            text_dialog = QDialog(self)
+            text_dialog.setWindowTitle(_("OCR Result"))
+            text_dialog.setMinimumSize(600, 400)
+            layout = QVBoxLayout(text_dialog)
+
+            text_edit = QTextEdit()
+            text_edit.setPlainText(text)
+            text_edit.setReadOnly(True)
+            layout.addWidget(text_edit)
+
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(text_dialog.reject)
+            layout.addWidget(buttons)
+
+            text_dialog.exec()
             self.statusbar.showMessage(f"{_('Applied')}: {description}")

@@ -34,30 +34,38 @@ class Translator:
         for lang_file in ["zh_CN.json", "en_US.json"]:
             filepath = os.path.join(translations_dir, lang_file)
             if os.path.exists(filepath):
-                with open(filepath, 'r', encoding='utf-8') as f:
-                    lang_code = lang_file.replace('.json', '')
-                    self._translations[lang_code] = json.load(f)
+                try:
+                    with open(filepath, 'r', encoding='utf-8') as f:
+                        lang_code = lang_file.replace('.json', '')
+                        self._translations[lang_code] = json.load(f)
+                except Exception as e:
+                    print(f"Error loading translation file {lang_file}: {e}")
 
     def set_language(self, lang_code: str):
         """Set the current language."""
         if lang_code in self._translations:
             self._current_lang = lang_code
+            print(f"Language switched to: {lang_code}")
 
     def get_language(self) -> str:
         """Get the current language code."""
         return self._current_lang
 
     def get_available_languages(self) -> Dict[str, str]:
-        """Get available languages with their display names."""
+        """Get available languages with their display names.
+
+        Use hardcoded display names to avoid translation issues.
+        """
         return {
-            "zh_CN": self._("中文"),
-            "en_US": self._("English")
+            "zh_CN": "中文 (Chinese)",
+            "en_US": "English (英文)"
         }
 
     def _(self, text: str) -> str:
         """Translate a string."""
         translations = self._translations.get(self._current_lang, {})
-        return translations.get(text, text)
+        result = translations.get(text, text)
+        return result
 
     def translate(self, text: str, **kwargs) -> str:
         """Translate and format a string."""

@@ -26,6 +26,16 @@ class HistoryNode:
         self.children.append(child)
         child.parent = self
 
+    def __eq__(self, other):
+        """Compare nodes by node_id."""
+        if not isinstance(other, HistoryNode):
+            return False
+        return self.node_id == other.node_id
+
+    def __hash__(self):
+        """Hash based on node_id."""
+        return hash(self.node_id)
+
 
 class HistoryManager:
     """Manages the history of image processing operations."""
@@ -63,7 +73,7 @@ class HistoryManager:
         self._notify_observers()
 
     def add_operation(self, image: np.ndarray, operation_name: str, description: str = "") -> HistoryNode:
-        """Add a new operation to the history."""
+        """Add a new operation to the history, creating a new branch if needed."""
         if self.current is None:
             raise ValueError("History not initialized. Call initialize() first.")
 

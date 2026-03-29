@@ -15,6 +15,7 @@ from PyQt6.QtCore import Qt, QSize, pyqtSignal, QRect, QPoint
 
 from core.history_manager import HistoryNode, HistoryManager
 from translations.i18n import _, t
+from ui.history_flow_widget import BranchTreeWidget
 
 
 class HistoryThumbnailWidget(QFrame):
@@ -147,209 +148,6 @@ class HistoryThumbnailWidget(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.node)
         super().mousePressEvent(event)
-
-
-class HistoryFlowWidget(QWidget):
-    """Widget displaying the history as a flow chart."""
-
-    node_selected = pyqtSignal(object)  # Emits the selected HistoryNode
-
-    def __init__(self, history_manager: HistoryManager, parent=None):
-        super().__init__(parent)
-        self.history_manager = history_manager
-        self.thumbnail_widgets: List[HistoryThumbnailWidget] = []
-        self._setup_ui()
-
-    def _setup_ui(self):
-        """Setup the scrollable flow view."""
-        self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(0, 0, 0, 0)
-
-        # Scroll area
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setStyleSheet("""
-            QScrollArea {
-                background-color: #2d2d2d;
-                border: none;
-            }
-        """)
-
-        # Container widget
-        self.container = QWidget()
-        self.flow_layout = QHBoxLayout(self.container)
-        self.flow_layout.setSpacing(20)
-        self.flow_layout.setContentsMargins(20, 20, 20, 20)
-        self.flow_layout.addStretch()
-
-        scroll.setWidget(self.container)
-        self.main_layout.addWidget(scroll)
-
-        self.refresh()
-
-    def refresh(self):
-        """Refresh the flow view."""
-        # Clear existing widgets
-        for widget in self.thumbnail_widgets:
-            widget.deleteLater()
-        self.thumbnail_widgets.clear()
-
-        # Remove all items from layout except stretch
-        while self.flow_layout.count() > 1:
-            item = self.flow_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        # Get history path
-        path = self.history_manager.get_history_path()
-        current = self.history_manager.current
-
-        # Create thumbnails for each node
-        for i, node in enumerate(path):
-            is_current = (node == current)
-
-            # Add arrow if not first
-            if i > 0:
-                arrow_label = QLabel("→")
-                arrow_label.setStyleSheet("""
-                    QLabel {
-                        color: #888888;
-                        font-size: 24px;
-                        font-weight: bold;
-                    }
-                """)
-                self.flow_layout.insertWidget(self.flow_layout.count() - 1, arrow_label)
-
-            # Add node transition info
-            if i > 0:
-                transition = QLabel(_(node.operation_name))
-                transition.setStyleSheet("""
-                    QLabel {
-                        color: #aaaaaa;
-                        font-size: 10px;
-                        font-style: italic;
-                        padding: 4px;
-                        background-color: #3d3d3d;
-                        border-radius: 4px;
-                    }
-                """)
-                transition.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.flow_layout.insertWidget(self.flow_layout.count() - 1, transition)
-
-            # Create thumbnail widget
-            thumb = HistoryThumbnailWidget(node, i, is_current)
-            thumb.clicked.connect(self._on_node_clicked)
-            self.thumbnail_widgets.append(thumb)
-            self.flow_layout.insertWidget(self.flow_layout.count() - 1, thumb)
-
-    def _on_node_clicked(self, node: HistoryNode):
-        """Handle node click."""
-        self.node_selected.emit(node)
-
-    def update_current(self):
-        """Update which node is marked as current."""
-        current = self.history_manager.current
-        for thumb in self.thumbnail_widgets:
-            thumb.set_current(thumb.node == current)
-
-
-class HistoryTreeWidget(QWidget):
-    """Widget displaying the complete history tree (all branches)."""
-
-    node_selected = pyqtSignal(object)  # Emits the selected HistoryNode
-
-    def __init__(self, history_manager: HistoryManager, parent=None):
-        super().__init__(parent)
-        self.history_manager = history_manager
-        self._setup_ui()
-
-    def _setup_ui(self):
-        """Setup the tree view."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        # Scroll area
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("""
-            QScrollArea {
-                background-color: #2d2d2d;
-                border: none;
-            }
-        """)
-
-        # Tree container
-        self.tree_container = QWidget()
-        self.tree_layout = QVBoxLayout(self.tree_container)
-        self.tree_layout.setSpacing(10)
-        self.tree_layout.setContentsMargins(10, 10, 10, 10)
-        self.tree_layout.addStretch()
-
-        scroll.setWidget(self.tree_container)
-        layout.addWidget(scroll)
-
-        self.refresh()
-
-    def refresh(self):
-        """Refresh the tree view."""
-        # Clear existing
-        while self.tree_layout.count() > 1:
-            item = self.tree_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        # Get all nodes
-        nodes = self.history_manager.get_all_branches()
-        current = self.history_manager.current
-
-        # Build tree structure
-        if self.history_manager.root:
-            self._add_node_to_tree(self.history_manager.root, 0, current)
-
-    def _add_node_to_tree(self, node: HistoryNode, depth: int, current: HistoryNode):
-        """Recursively add nodes to tree."""
-        # Create node widget
-        node_widget = self._create_node_widget(node, depth, node == current)
-        self.tree_layout.insertWidget(self.tree_layout.count() - 1, node_widget)
-
-        # Add children
-        for child in node.children:
-            self._add_node_to_tree(child, depth + 1, current)
-
-    def _create_node_widget(self, node: HistoryNode, depth: int, is_current: bool) -> QWidget:
-        """Create a widget for a tree node."""
-        widget = QWidget()
-        layout = QHBoxLayout(widget)
-        layout.setContentsMargins(depth * 30, 5, 10, 5)
-
-        # Indentation indicator
-        if depth > 0:
-            indent = QLabel("└─")
-            indent.setStyleSheet("color: #666666;")
-            layout.addWidget(indent)
-
-        # Info
-        info = QLabel(f"{_(node.operation_name)} • {node.timestamp}")
-        info.setStyleSheet(f"""
-            QLabel {{
-                color: {'#4a90d9' if is_current else '#cccccc'};
-                font-weight: {'bold' if is_current else 'normal'};
-                font-size: 12px;
-                padding: 8px;
-                background-color: {'#3d3d3d' if is_current else '#2d2d2d'};
-                border-radius: 4px;
-            }}
-        """)
-        layout.addWidget(info)
-        layout.addStretch()
-
-        # Make clickable
-        widget.setCursor(Qt.CursorShape.PointingHandCursor)
-        widget.mousePressEvent = lambda e, n=node: self.node_selected.emit(n)
-
-        return widget
 
 
 class ImageDetailDialog(QDialog):
@@ -523,6 +321,133 @@ class ImageDetailDialog(QDialog):
         self.image_label.setFixedSize(new_width, new_height)
 
 
+class HistoryTreeWidget(QWidget):
+    """Widget displaying the complete history tree (all branches) - simplified list view."""
+
+    node_selected = pyqtSignal(object)  # Emits the selected HistoryNode
+
+    def __init__(self, history_manager: HistoryManager, parent=None):
+        super().__init__(parent)
+        self.history_manager = history_manager
+        self._setup_ui()
+
+    def _setup_ui(self):
+        """Setup the tree view."""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        # Scroll area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("""
+            QScrollArea {
+                background-color: #2d2d2d;
+                border: none;
+            }
+        """)
+
+        # Tree container
+        self.tree_container = QWidget()
+        self.tree_layout = QVBoxLayout(self.tree_container)
+        self.tree_layout.setSpacing(10)
+        self.tree_layout.setContentsMargins(10, 10, 10, 10)
+        self.tree_layout.addStretch()
+
+        scroll.setWidget(self.tree_container)
+        layout.addWidget(scroll)
+
+        self.refresh()
+
+    def refresh(self):
+        """Refresh the tree view."""
+        # Clear existing
+        while self.tree_layout.count() > 1:
+            item = self.tree_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        # Get all nodes
+        nodes = self.history_manager.get_all_branches()
+        current = self.history_manager.current
+
+        # Build tree structure
+        if self.history_manager.root:
+            self._add_node_to_tree(self.history_manager.root, 0, current)
+
+    def _add_node_to_tree(self, node: HistoryNode, depth: int, current: HistoryNode):
+        """Recursively add nodes to tree."""
+        # Create node widget
+        node_widget = self._create_node_widget(node, depth, node == current)
+        self.tree_layout.insertWidget(self.tree_layout.count() - 1, node_widget)
+
+        # Add children
+        for child in node.children:
+            self._add_node_to_tree(child, depth + 1, current)
+
+    def _create_node_widget(self, node: HistoryNode, depth: int, is_current: bool) -> QWidget:
+        """Create a widget for a tree node."""
+        widget = QWidget()
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(depth * 30, 5, 10, 5)
+
+        # Indentation indicator
+        if depth > 0:
+            indent = QLabel("└─")
+            indent.setStyleSheet("color: #666666;")
+            layout.addWidget(indent)
+
+        # Info
+        info = QLabel(f"{_(node.operation_name)} • {node.timestamp}")
+        info.setStyleSheet(f"""
+            QLabel {{
+                color: {'#4a90d9' if is_current else '#cccccc'};
+                font-weight: {'bold' if is_current else 'normal'};
+                font-size: 12px;
+                padding: 8px;
+                background-color: {'#3d3d3d' if is_current else '#2d2d2d'};
+                border-radius: 4px;
+            }}
+        """)
+        layout.addWidget(info)
+        layout.addStretch()
+
+        # Make clickable
+        widget.setCursor(Qt.CursorShape.PointingHandCursor)
+        widget.mousePressEvent = lambda e, n=node: self.node_selected.emit(n)
+
+        return widget
+
+        """Display the image in the dialog."""
+        image = self.node.image
+
+        # Convert to RGB
+        if len(image.shape) == 2:
+            display_img = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
+        else:
+            display_img = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+        height, width = display_img.shape[:2]
+
+        # Scale to fit dialog while maintaining aspect ratio
+        max_width = 600
+        max_height = 450
+
+        scale = min(max_width / width, max_height / height, 1.0)
+        new_width = int(width * scale)
+        new_height = int(height * scale)
+
+        resized = cv2.resize(display_img, (new_width, new_height))
+
+        # Create QImage and QPixmap
+        bytes_per_line = 3 * new_width
+        q_image = QImage(resized.data, new_width, new_height,
+                        bytes_per_line, QImage.Format.Format_RGB888)
+        pixmap = QPixmap.fromImage(q_image)
+
+        self.image_label.setPixmap(pixmap)
+        self.image_label.setFixedSize(new_width, new_height)
+
+
 class HistoryViewerDialog(QDialog):
     """Dialog for viewing image processing history."""
 
@@ -582,10 +507,10 @@ class HistoryViewerDialog(QDialog):
         instructions.setStyleSheet("color: #888888; font-size: 11px; margin-bottom: 10px;")
         layout.addWidget(instructions)
 
-        # Flow view
-        self.flow_widget = HistoryFlowWidget(self.history_manager)
-        self.flow_widget.node_selected.connect(self._on_node_selected)
-        layout.addWidget(self.flow_widget)
+        # Flow view with branches
+        self.branch_widget = BranchTreeWidget(self.history_manager)
+        self.branch_widget.node_selected.connect(self._on_node_selected)
+        layout.addWidget(self.branch_widget)
 
         # Buttons
         button_layout = QHBoxLayout()
@@ -603,13 +528,14 @@ class HistoryViewerDialog(QDialog):
 
     def refresh(self):
         """Refresh the history view."""
-        self.flow_widget.refresh()
+        self.branch_widget.refresh()
 
     def _on_node_selected(self, node: HistoryNode):
-        """Handle node selection from flow view."""
-        # Show detail dialog
-        detail_dialog = ImageDetailDialog(node, self)
-        detail_dialog.exec()
+        """Handle node selection from flow view - switch to selected image."""
+        # Jump to the selected node and make it current
+        self.history_manager.jump_to_node(node)
+        # Close the dialog
+        self.accept()
 
     def _show_tree_view(self):
         """Show tree view dialog."""
@@ -624,7 +550,16 @@ class HistoryViewerDialog(QDialog):
 
         layout = QVBoxLayout(tree_dialog)
         tree_widget = HistoryTreeWidget(self.history_manager)
-        tree_widget.node_selected.connect(lambda node: self._on_node_selected(node))
+        tree_widget.node_selected.connect(lambda node: self._switch_to_node(node, tree_dialog))
         layout.addWidget(tree_widget)
 
         tree_dialog.exec()
+
+    def _switch_to_node(self, node: HistoryNode, dialog_to_close: QDialog = None):
+        """Switch to the selected node and close dialogs."""
+        self.history_manager.jump_to_node(node)
+        # Close the provided dialog first if any
+        if dialog_to_close:
+            dialog_to_close.accept()
+        # Then close the main history dialog
+        self.accept()
