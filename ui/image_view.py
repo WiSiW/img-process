@@ -5,7 +5,7 @@ Supports zoom, pan, screenshot/crop, drawing, and eraser tools.
 import numpy as np
 import cv2
 from PyQt6.QtWidgets import (QWidget, QLabel, QVBoxLayout, QHBoxLayout,
-                             QScrollArea, QSizePolicy, QFrame, QColorDialog)
+                            QScrollArea, QSizePolicy, QFrame, QColorDialog)
 from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QCursor
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QRect, QPoint
 
@@ -304,6 +304,9 @@ class ImageViewWidget(QWidget):
         pos = self._get_image_coords(event.pos())
         if pos is None:
             return
+
+        # Emit image clicked signal for all modes (including view mode)
+        self.image_clicked.emit(pos.x(), pos.y())
 
         if self._mode == self.MODE_DRAW:
             self._is_drawing = True

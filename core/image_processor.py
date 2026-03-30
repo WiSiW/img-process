@@ -26,6 +26,8 @@ from core.operations import (
     crop_text_regions,
     deskew_text,
     recognize_text,
+    detect_characters_by_projection,
+    detect_table_lines,
 )
 
 
@@ -78,6 +80,8 @@ class ImageProcessor:
     binarize_for_ocr = staticmethod(binarize_for_ocr)
     detect_text_regions = staticmethod(detect_text_regions)
     crop_text_regions = staticmethod(crop_text_regions)
+    detect_characters_by_projection = staticmethod(detect_characters_by_projection)
+    detect_table_lines = staticmethod(detect_table_lines)
     deskew_text = staticmethod(deskew_text)
     recognize_text = staticmethod(recognize_text)
 

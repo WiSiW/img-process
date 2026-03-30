@@ -11,7 +11,7 @@ from .base import FilterType, EdgeType, MorphType, ColorSpace, BinarizeMethod, O
 
 # OCR operations from ocr subpackage
 from .ocr.preprocessing import denoise_for_ocr, binarize_for_ocr, deskew_text
-from .ocr.detection import detect_text_regions, crop_text_regions
+from .ocr.detection import detect_text_regions, crop_text_regions, detect_characters_by_projection, detect_table_lines
 from .ocr.recognition import recognize_text
 
 __all__ = [
