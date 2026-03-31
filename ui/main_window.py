@@ -22,7 +22,8 @@ from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread
 
 from ui.image_view import ImageViewWidget, ImageInfoWidget
 from ui.history_dialog import HistoryViewerDialog, ImageDetailDialog
-from ui.character_recognition_dialog import CharacterRecognitionDialog
+from ui.character_recognition import CharacterRecognitionDialog, CharacterRecognitionProcessor
+from ui.table_recognition import TableRecognitionDialog, TableRecognitionProcessor
 from core.image_processor import ImageProcessor
 from core.operations import FilterType, EdgeType, MorphType, ColorSpace
 from core.history_manager import HistoryManager
@@ -94,66 +95,6 @@ class ParameterDialog(QDialog):
             elif isinstance(widget, QSlider):
                 values[name_key] = widget.value()
         return values
-
-
-class TableRecognitionDialog(QDialog):
-    """Dialog for table recognition with peak threshold inputs."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(_("Table Recognition"))
-        self.setMinimumWidth(300)
-        self._setup_ui()
-
-    def _setup_ui(self):
-        """Setup the dialog UI."""
-        layout = QVBoxLayout(self)
-
-        # Description label
-        desc_label = QLabel(_("Enter peak thresholds for table grid detection.\nHigher values detect stronger lines."))
-        desc_label.setWordWrap(True)
-        layout.addWidget(desc_label)
-
-        # Form layout for inputs
-        form_layout = QGridLayout()
-
-        # Vertical Peak threshold
-        form_layout.addWidget(QLabel(_("Vertical Peak (% of max):")), 0, 0)
-        self.v_peak_spin = QDoubleSpinBox()
-        self.v_peak_spin.setRange(1, 100)
-        self.v_peak_spin.setValue(80)
-        self.v_peak_spin.setSingleStep(5)
-        self.v_peak_spin.setSuffix("%")
-        form_layout.addWidget(self.v_peak_spin, 0, 1)
-
-        # Horizontal Peak threshold
-        form_layout.addWidget(QLabel(_("Horizontal Peak (% of max):")), 1, 0)
-        self.h_peak_spin = QDoubleSpinBox()
-        self.h_peak_spin.setRange(1, 100)
-        self.h_peak_spin.setValue(80)
-        self.h_peak_spin.setSingleStep(5)
-        self.h_peak_spin.setSuffix("%")
-        form_layout.addWidget(self.h_peak_spin, 1, 1)
-
-        layout.addLayout(form_layout)
-
-        # Info label
-        info_label = QLabel(_("Vertical projection detects table columns.\nHorizontal projection detects table rows."))
-        info_label.setWordWrap(True)
-        info_label.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(info_label)
-
-        # Buttons
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def get_values(self) -> tuple:
-        """Get the threshold values."""
-        return self.v_peak_spin.value(), self.h_peak_spin.value()
 
 
 class ProcessingButton(QPushButton):
@@ -1667,19 +1608,36 @@ class MainWindow(QMainWindow):
             self.statusbar.showMessage(f"{_('Applied')}: {description}")
 
     def _apply_character_recognition(self):
-        """Open character recognition dialog for single character OCR."""
+        """Image region detection using interactive horizontal and vertical projections."""
         image = self.history_manager.get_current_image()
         if image is None:
+            QMessageBox.warning(self, _("Warning"), _("Please load an image first"))
             return
 
-        dialog = CharacterRecognitionDialog(image, self)
-        dialog.exec()
-        self.statusbar.showMessage(_("Character recognition completed"))
+        # Launch interactive dialog
+        from ui.character_recognition_dialog import InteractiveRecognitionDialog
+        dialog = InteractiveRecognitionDialog(image, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            result_image, rows, regions = dialog.get_result()
+
+            # Add to history
+            self.history_manager.add_operation(
+                result_image,
+                _("Image Recognition"),
+                f"Detected {len(rows)} rows, {len(regions)} regions"
+            )
+
+            self.statusbar.showMessage(
+                _("Image recognition: {rows} rows, {regions} regions detected").format(
+                    rows=len(rows), regions=len(regions))
+            )
+
+            # Show success message
+            self.info_widget.update_info(result_image)
+            self.image_view.update_image(result_image)
 
     def _apply_table_recognition(self):
-        """Detect table grid using vertical and horizontal projections.
-        New layout: Image | Horizontal Projection | Vertical Projection per row
-        """
+        """Detect and process multiple tables in the image."""
         image = self.history_manager.get_current_image()
         if image is None:
             QMessageBox.warning(self, _("Warning"), _("Please load an image first"))
@@ -1692,383 +1650,60 @@ class MainWindow(QMainWindow):
 
         v_peak_pct, h_peak_pct = dialog.get_values()
 
-        # Use the shared table detection function
-        from core.operations import detect_table_lines
-        from core.operations.ocr.detection import vertical_projection, horizontal_projection, ensure_gray
-        import numpy as np
-        import cv2
-
-        v_lines, h_lines, v_outer_flags, h_outer_flags, result_image, description = detect_table_lines(
+        # Use the new TableRecognitionProcessor
+        processor = TableRecognitionProcessor()
+        combined_image, description = processor.process_tables(
             image,
-            v_peak_threshold=v_peak_pct,
-            h_peak_threshold=h_peak_pct
+            v_peak_pct=v_peak_pct,
+            h_peak_pct=h_peak_pct
         )
 
-        if not v_lines and not h_lines:
-            QMessageBox.information(self, _("Info"), _("No table lines found. Try adjusting the thresholds."))
+        if combined_image is None:
+            QMessageBox.information(self, _("Info"), _("No tables found. Try adjusting the thresholds."))
             return
 
-        # Get binary image for projection calculation
-        gray = ensure_gray(image)
-        a, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        h, w = binary.shape[:2]
-
-        # ========== MIDDLE: Horizontal Projection (for detecting HORIZONTAL lines/rows) ==========
-        # Display as HORIZONTAL bars (projection value = bar length)
-        # Each row Y has a projection value -> draw a horizontal bar from left to right
-        h_proj_for_hlines = horizontal_projection(binary)  # Sum by rows
-        max_h = np.max(h_proj_for_hlines) if np.max(h_proj_for_hlines) > 0 else 1
-
-        h_vis_width = 200
-        h_vis = np.zeros((h, h_vis_width), dtype=np.uint8)
-
-        # Draw horizontal projection as horizontal bars
-        for y in range(min(len(h_proj_for_hlines), h)):
-            val = h_proj_for_hlines[y]
-            bar_len = int((val / max_h) * (h_vis_width - 10))
-            if bar_len > 0:
-                # Draw horizontal line from left (0) to right (bar_len)
-                cv2.line(h_vis, (0, y), (bar_len, y), 255, 1)
-
-        # Mark detected horizontal lines
-        for idx, (start, end) in enumerate(h_lines):
-            line_y = (start + end) // 2
-            if 0 <= line_y < h:
-                color = 128 if idx == 0 or idx == len(h_lines) - 1 else 200
-                cv2.line(h_vis, (0, line_y), (h_vis_width - 1, line_y), color, 2)
-
-        # ========== MIDDLE-RIGHT: Extracted row regions (the actual image regions between horizontal lines) ==========
-        # Create a canvas to hold the row regions, aligned with original image
-        row_regions = np.zeros((h, w, 3), dtype=np.uint8)
-        row_regions[:] = (240, 240, 240)  # Light gray background
-
-        if len(h_lines) >= 2:
-            for i in range(len(h_lines) - 1):
-                row_top = h_lines[i][1]
-                row_bottom = h_lines[i+1][0]
-                row_height = row_bottom - row_top
-
-                if row_height > 5:
-                    # Extract the row region from the original image
-                    row_region = image[row_top:row_bottom, :]
-                    # Convert to RGB if needed
-                    if len(row_region.shape) == 2:
-                        row_region = cv2.cvtColor(row_region, cv2.COLOR_GRAY2BGR)
-                    elif row_region.shape[2] == 4:
-                        row_region = cv2.cvtColor(row_region, cv2.COLOR_RGBA2BGR)
-                    # Place at corresponding Y position (aligned with image)
-                    if row_top + row_height <= h:
-                        row_regions[row_top:row_bottom, :] = row_region
-
-        # ========== RIGHT: Vertical Projection per row (for detecting characters in each row) ==========
-        # Display as VERTICAL bars for each detected row, aligned with image Y position
-        # Each column X in a row has a projection value -> draw a vertical bar from bottom up
-        # V-Proj width now matches image width for better visualization
-        v_vis_width = w  # Changed: now same width as original image
-        v_projs_combined = np.zeros((h, v_vis_width), dtype=np.uint8)
-        v_proj_data = []  # Store projection data for click detection
-
-        if len(h_lines) >= 2:
-            for i in range(len(h_lines) - 1):
-                row_top = h_lines[i][1]
-                row_bottom = h_lines[i+1][0]
-                row_height = row_bottom - row_top
-
-                if row_height > 5:
-                    # Get vertical projection for this row (sum by rows within the row's columns)
-                    row_binary = binary[row_top:row_bottom, :]
-                    row_v_proj = vertical_projection(row_binary)  # Sum by columns (axis=0)
-                    row_max_v = np.max(row_v_proj) if np.max(row_v_proj) > 0 else 1
-
-                    # Store data
-                    v_proj_data.append({
-                        'row_idx': i,
-                        'row_top': row_top,
-                        'row_bottom': row_bottom,
-                        'projection': row_v_proj,
-                        'max_val': row_max_v
-                    })
-
-                    # Draw vertical projection as VERTICAL bars for this row
-                    # Width matches image width, so each column in image has a corresponding bar
-                    row_v_vis = np.zeros((row_height, v_vis_width), dtype=np.uint8)
-
-                    # Scale: image width -> v_vis_width (now 1:1 since they are equal)
-                    for col_idx in range(min(len(row_v_proj), w)):
-                        val = row_v_proj[col_idx]
-                        bar_height = int((val / row_max_v) * (row_height - 5))
-                        if bar_height > 0:
-                            # Direct mapping since v_vis_width == w
-                            vis_col = col_idx
-                            if 0 <= vis_col < v_vis_width:
-                                # Draw vertical line from bottom up
-                                y_bottom = row_height - 1
-                                y_top = max(0, row_height - 1 - bar_height)
-                                cv2.line(row_v_vis, (vis_col, y_bottom), (vis_col, y_top), 255, 1)
-
-                    # Place at corresponding Y position (aligned with image)
-                    if row_top + row_height <= h:
-                        v_projs_combined[row_top:row_bottom, 0:v_vis_width] = row_v_vis
-
-        # Mark detected vertical lines (full height)
-        for idx, (start, end) in enumerate(v_lines):
-            line_x = (start + end) // 2  # Direct mapping since v_vis_width == w
-            if 0 <= line_x < v_vis_width:
-                color = 128 if idx == 0 or idx == len(v_lines) - 1 else 200
-                cv2.line(v_projs_combined, (line_x, 0), (line_x, h - 1), color, 2)
-
-        # Combine images
-        result_bgr = cv2.cvtColor(result_image, cv2.COLOR_RGB2BGR) if len(result_image.shape) == 3 else cv2.cvtColor(result_image, cv2.COLOR_GRAY2BGR)
-        h_vis_bgr = cv2.cvtColor(h_vis, cv2.COLOR_GRAY2BGR)
-        v_projs_bgr = cv2.cvtColor(v_projs_combined, cv2.COLOR_GRAY2BGR)
-
-        # New layout: Image | H-Proj | Row Regions | V-Proj per row
-        total_width = w + h_vis_width + w + v_vis_width
-
-        # Create canvas
-        combined = np.zeros((h, total_width, 3), dtype=np.uint8)
-        combined[:] = (255, 255, 255)
-
-        # Left: Original image with detection results
-        combined[0:h, 0:w] = result_bgr
-
-        # Middle-left: Horizontal projection (horizontal bars for detecting rows)
-        combined[0:h, w:w+h_vis_width] = h_vis_bgr
-
-        # Middle-right: Row regions (actual image regions between horizontal lines)
-        combined[0:h, w+h_vis_width:w+h_vis_width+w] = row_regions
-
-        # Right: Vertical projection per row (vertical bars for detecting characters, aligned with rows)
-        combined[0:h, w+h_vis_width+w:w+h_vis_width+w+v_vis_width] = v_projs_bgr
-
-        # Add separator lines
-        cv2.line(combined, (w, 0), (w, h-1), (0, 0, 0), 2)  # Between image and h_proj
-        cv2.line(combined, (w+h_vis_width, 0), (w+h_vis_width, h-1), (0, 0, 0), 2)  # Between h_proj and row_regions
-        cv2.line(combined, (w+h_vis_width+w, 0), (w+h_vis_width+w, h-1), (0, 0, 0), 2)  # Between row_regions and v_projs
-
-        # Add labels
-        cv2.putText(combined, "Image", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-        cv2.putText(combined, "H-Proj", (w+10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-        cv2.putText(combined, "Rows", (w+h_vis_width+10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-        cv2.putText(combined, "V-Proj", (w+h_vis_width+w+10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-
-        # Store projection data for click detection
-        # New layout: Image (w) | H-Proj (h_vis_width) | Row Regions (w) | V-Proj (v_vis_width)
-        # V-Proj width is now same as image width (w) for better visualization
-        self._table_recognition_data = {
-            'h_proj': h_proj_for_hlines,
-            'h_proj_max': max_h,
-            'v_proj_data': v_proj_data,
-            'h_lines': h_lines,
-            'v_lines': v_lines,
-            'image_shape': (h, w),
-            'v_peak_pct': v_peak_pct,
-            'h_peak_pct': h_peak_pct,
-            'section_widths': (w, h_vis_width, w, v_vis_width),  # 4 sections, v_vis_width now equals w
-            'v_vis_width': v_vis_width  # Store for click coordinate mapping
-        }
+        # Store processor for click handling
+        self._table_processor = processor
 
         # Add to history
+        tables = processor.get_tables()
         self.history_manager.add_operation(
-            combined,
+            combined_image,
             _("Table Recognition"),
-            f"v_peak={v_peak_pct}%, h_peak={h_peak_pct}%, {len(v_lines)} vertical, {len(h_lines)} horizontal lines"
+            description
         )
 
         # Show results
-        msg = f"{ _('Table grid detected') }: {len(v_lines)} { _('vertical') }, {len(h_lines)} { _('horizontal lines') }"
+        msg = f"{ _('Table grid detected') }: {len(tables)} { _('table(s)') }"
         self.statusbar.showMessage(msg)
 
-        # Detailed info message
-        result_msg = f"{ _('=== Table Grid Detection ===') }\n"
-        result_msg += f"{ _('Vertical Peak') }: {v_peak_pct}%, { _('Horizontal Peak') }: {h_peak_pct}%\n"
-        result_msg += f"{ _('Vertical lines') }: {len(v_lines)}\n"
-        for idx, (start, end) in enumerate(v_lines):
-            line_type = _('Outer') if idx == 0 or idx == len(v_lines) - 1 else _('Inner')
-            result_msg += f"  [V{idx+1}] x={(start+end)//2} - {line_type}\n"
-        result_msg += f"{ _('Horizontal lines') }: {len(h_lines)}\n"
-        for idx, (start, end) in enumerate(h_lines):
-            line_type = _('Outer') if idx == 0 or idx == len(h_lines) - 1 else _('Inner')
-            result_msg += f"  [H{idx+1}] y={(start+end)//2} - {line_type}\n"
-        result_msg += f"\n{ _('Click on the image to view projection details') }"
-
+        # Show detailed info
+        result_msg = processor.get_table_info()
         QMessageBox.information(self, _("Table Recognition Result"), result_msg)
 
+
     def _on_image_clicked(self, x, y):
-        """Handle image click event to show projection details.
-        Layout: Image | Horizontal Projection | Row Regions | Vertical Projection per row
+        """Handle image click event.
+        Shows table info if click is on a table recognition result.
         """
-        # Check if we have table recognition data
-        if not hasattr(self, '_table_recognition_data') or self._table_recognition_data is None:
-            return
+        # Check if we have table processor data
+        if hasattr(self, '_table_processor') and self._table_processor is not None:
+            processor = self._table_processor
+            tables = processor.get_tables()
 
-        data = self._table_recognition_data
-        img_h, img_w = data['image_shape']
-        w, h_vis_width, rows_width, v_vis_width = data['section_widths']
+            if not tables:
+                return
 
-        # Determine which section was clicked
-        # Layout: Image (w) | H-Proj (h_vis_width) | Rows (w) | V-Proj (v_vis_width)
-        if x < w:
-            section = "image"
-            section_x = x
-            section_y = y
-        elif x < w + h_vis_width:
-            section = "h_proj"
-            section_x = x - w
-            section_y = y
-        elif x < w + h_vis_width + rows_width:
-            section = "rows"
-            section_x = x - w - h_vis_width
-            section_y = y
-        elif x < w + h_vis_width + rows_width + v_vis_width:
-            section = "v_proj"
-            section_x = x - w - h_vis_width - rows_width
-            section_y = y
-        else:
-            return
+            # Build simple info message
+            info_msg = f"Clicked at ({x}, {y})\n\n"
+            info_msg += f"Detected {len(tables)} table(s)\n\n"
 
-        # Build detail message
-        detail_msg = f"Click Position: ({x}, {y})\n"
-        detail_msg += f"Section: {section.upper()}\n\n"
-
-        if section == "image":
-            # Show image position info
-            detail_msg += f"Image Coordinates:\n"
-            detail_msg += f"  X: {section_x}\n"
-            detail_msg += f"  Y: {section_y}\n"
-
-            # Check if click is near any detected line
-            v_line_info = ""
-            for idx, (start, end) in enumerate(data['v_lines']):
-                center = (start + end) // 2
-                if abs(section_x - center) < 10:
-                    line_type = "Outer" if idx == 0 or idx == len(data['v_lines']) - 1 else "Inner"
-                    v_line_info += f"  Near Vertical Line V{idx+1} (x={center}, {line_type})\n"
-
-            h_line_info = ""
-            for idx, (start, end) in enumerate(data['h_lines']):
-                center = (start + end) // 2
-                if abs(section_y - center) < 10:
-                    line_type = "Outer" if idx == 0 or idx == len(data['h_lines']) - 1 else "Inner"
-                    h_line_info += f"  Near Horizontal Line H{idx+1} (y={center}, {line_type})\n"
-
-            if v_line_info:
-                detail_msg += f"\nVertical Lines:\n{v_line_info}"
-            if h_line_info:
-                detail_msg += f"\nHorizontal Lines:\n{h_line_info}"
-
-        elif section == "h_proj":
-            # Show horizontal projection info (MIDDLE section)
-            if 0 <= section_y < len(data['h_proj']):
-                h_val = data['h_proj'][section_y]
-                h_pct = (h_val / data['h_proj_max']) * 100 if data['h_proj_max'] > 0 else 0
-                detail_msg += f"Horizontal Projection at Y={section_y}:\n"
-                detail_msg += f"  Value: {h_val:.0f}\n"
-                detail_msg += f"  % of Max: {h_pct:.1f}%\n"
-                detail_msg += f"  Threshold ({data['h_peak_pct']}%): {data['h_proj_max'] * data['h_peak_pct'] / 100:.0f}\n"
-                if h_pct >= data['h_peak_pct']:
-                    detail_msg += f"  Status: ABOVE threshold (row detected)\n"
-                else:
-                    detail_msg += f"  Status: Below threshold\n"
-
-                # Check if click is near any detected horizontal line
-                for idx, (start, end) in enumerate(data['h_lines']):
-                    center = (start + end) // 2
-                    if abs(section_y - center) < 5:
-                        line_type = "Outer" if idx == 0 or idx == len(data['h_lines']) - 1 else "Inner"
-                        detail_msg += f"\n  Near Horizontal Line H{idx+1} (y={center}, {line_type})\n"
-
-        elif section == "rows":
-            # Show row regions info (MIDDLE-RIGHT section)
-            # section_x is the X coordinate within the row region (0 to w)
-            # section_y is the Y coordinate (same as image)
-            detail_msg += f"Row Region at Y={section_y}:\n"
-            detail_msg += f"  X (within row): {section_x}\n"
-
-            # Find which row was clicked
-            clicked_row_idx = -1
-            for idx, (start, end) in enumerate(data['h_lines']):
-                if idx < len(data['h_lines']) - 1:
-                    row_top = data['h_lines'][idx][1]
-                    row_bottom = data['h_lines'][idx + 1][0]
-                    if row_top <= section_y <= row_bottom:
-                        clicked_row_idx = idx
-                        break
-
-            if clicked_row_idx >= 0:
-                row_top = data['h_lines'][clicked_row_idx][1]
-                row_bottom = data['h_lines'][clicked_row_idx + 1][0]
-                detail_msg += f"\n  In Row {clicked_row_idx + 1}:\n"
-                detail_msg += f"    Row Y range: {row_top} - {row_bottom}\n"
-                detail_msg += f"    Row height: {row_bottom - row_top}px\n"
-
-                # Check if near vertical lines within this row
-                for v_idx, (start, end) in enumerate(data['v_lines']):
-                    center = (start + end) // 2
-                    if abs(section_x - center) < 10:
-                        line_type = "Outer" if v_idx == 0 or v_idx == len(data['v_lines']) - 1 else "Inner"
-                        detail_msg += f"\n    Near Vertical Line V{v_idx+1} (x={center}, {line_type})\n"
-            else:
-                detail_msg += "\n  (Not in a valid row region - click between horizontal lines)\n"
-
-        elif section == "v_proj":
-            # Show vertical projection per row info (RIGHT section)
-            # V-Proj width now matches image width (w)
-            clicked_row = None
-            for row_data in data['v_proj_data']:
-                if row_data['row_top'] <= section_y <= row_data['row_bottom']:
-                    clicked_row = row_data
+            for t in tables:
+                if t.x <= x <= t.x + t.width and t.y <= y <= t.y + t.height:
+                    info_msg += f"Clicked on Table {t.table_id + 1}:\n"
+                    info_msg += f"  Rows: {t.row_count}\n"
+                    info_msg += f"  Cols: {t.col_count}\n"
                     break
 
-            if clicked_row:
-                row_idx = clicked_row['row_idx']
-                row_top = clicked_row['row_top']
-                row_bottom = clicked_row['row_bottom']
-                v_proj = clicked_row['projection']
-                max_v = clicked_row['max_val']
+            QMessageBox.information(self, _("Table Info"), info_msg)
 
-                # Calculate relative position within the row
-                row_height = row_bottom - row_top
-                rel_y = section_y - row_top
-
-                detail_msg += f"Row {row_idx + 1} (Y={row_top}-{row_bottom}):\n"
-
-                # Map section_x to column index in the row
-                # V-Proj width now equals image width (w), so mapping is direct 1:1
-                v_vis_width = data.get('v_vis_width', data['section_widths'][3])  # Backward compatibility
-                if len(v_proj) > 0:
-                    # Since v_vis_width == w, we map section_x directly to column index
-                    col_idx = int((section_x / v_vis_width) * len(v_proj))
-                    col_idx = max(0, min(col_idx, len(v_proj) - 1))
-                    v_val = v_proj[col_idx]
-                    v_pct = (v_val / max_v) * 100 if max_v > 0 else 0
-                    detail_msg += f"  Vertical Projection at X≈{col_idx}:\n"
-                    detail_msg += f"    Value: {v_val:.0f}\n"
-                    detail_msg += f"    % of Max: {v_pct:.1f}%\n"
-                    detail_msg += f"    Threshold ({data['v_peak_pct']}%): {max_v * data['v_peak_pct'] / 100:.0f}\n"
-                    if v_pct >= data['v_peak_pct']:
-                        detail_msg += f"    Status: ABOVE threshold (character/column detected)\n"
-                    else:
-                        detail_msg += f"    Status: Below threshold\n"
-
-                    # Map column index back to image X coordinate
-                    # Since v_vis_width == w, img_x equals section_x
-                    img_x = section_x if v_vis_width == img_w else int((col_idx / len(v_proj)) * img_w)
-                    if 0 <= img_x < img_w:
-                        detail_msg += f"\n  Corresponding Image X: {img_x}\n"
-
-                        # Draw red line on original image at clicked X position
-                        current_img = self.history_manager.get_current_image()
-                        if current_img is not None:
-                            import cv2
-                            img_copy = current_img.copy()
-                            # Draw red vertical line at clicked X position (full height)
-                            cv2.line(img_copy, (img_x, 0), (img_x, img_h - 1), (255, 0, 0), 2)
-                            # Update display
-                            self.image_view.set_image(img_copy)
-                            detail_msg += f"  Drew RED line at X={img_x} on original image\n"
-            else:
-                detail_msg += "Click on a valid row area to see vertical projection details\n"
-
-        # Show detail dialog
-        QMessageBox.information(self, _("Projection Detail"), detail_msg)

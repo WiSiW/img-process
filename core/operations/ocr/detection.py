@@ -13,13 +13,14 @@ def horizontal_projection(binary_image: np.ndarray) -> np.ndarray:
     """Calculate horizontal projection (sum of pixels along rows).
 
     Args:
-        binary_image: Binary image (text is black=0, background is white=255)
+        binary_image: Binary image (text is black=255, background is white=0)
 
     Returns:
         Array of row sums
     """
     # Invert so text pixels are 255
-    inverted = 255 - binary_image
+    print(binary_image)
+    inverted = 0 - binary_image
     return np.sum(inverted, axis=1)
 
 
@@ -33,7 +34,7 @@ def vertical_projection(binary_image: np.ndarray) -> np.ndarray:
         Array of column sums
     """
     # Invert so text pixels are 255
-    inverted = 255 - binary_image
+    inverted = 0 - binary_image
     return np.sum(inverted, axis=0)
 
 
