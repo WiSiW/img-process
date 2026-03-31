@@ -23,7 +23,7 @@ from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread
 from ui.image_view import ImageViewWidget, ImageInfoWidget
 from ui.history_dialog import HistoryViewerDialog, ImageDetailDialog
 from ui.character_recognition import CharacterRecognitionDialog, CharacterRecognitionProcessor
-from ui.table_recognition import TableRecognitionDialog, TableRecognitionProcessor
+from ui.table_recognition_dialog import TableRecognitionDialog, TableRecognitionController
 from core.image_processor import ImageProcessor
 from core.operations import FilterType, EdgeType, MorphType, ColorSpace
 from core.history_manager import HistoryManager
@@ -180,7 +180,7 @@ class MainWindow(QMainWindow):
         self.history_manager = HistoryManager()
         self.current_file_path: str = None
         self._detected_text_regions: list = []  # Store detected text regions for OCR
-        self._table_recognition_data = None  # Store table recognition data for click detection
+        self._table_controller = TableRecognitionController()  # Table recognition controller
 
         self._setup_ui()
         self._create_menus()
@@ -1649,61 +1649,36 @@ class MainWindow(QMainWindow):
             return
 
         v_peak_pct, h_peak_pct = dialog.get_values()
-
-        # Use the new TableRecognitionProcessor
-        processor = TableRecognitionProcessor()
-        combined_image, description = processor.process_tables(
-            image,
-            v_peak_pct=v_peak_pct,
-            h_peak_pct=h_peak_pct
-        )
-
-        if combined_image is None:
-            QMessageBox.information(self, _("Info"), _("No tables found. Try adjusting the thresholds."))
-            return
-
-        # Store processor for click handling
-        self._table_processor = processor
-
-        # Add to history
-        tables = processor.get_tables()
-        self.history_manager.add_operation(
-            combined_image,
-            _("Table Recognition"),
-            description
-        )
-
-        # Show results
-        msg = f"{ _('Table grid detected') }: {len(tables)} { _('table(s)') }"
-        self.statusbar.showMessage(msg)
-
-        # Show detailed info
-        result_msg = processor.get_table_info()
-        QMessageBox.information(self, _("Table Recognition Result"), result_msg)
+        # Use the table recognition controller
+        try:
+            combined, result = self._table_controller.detect_table(image,v_peak_pct=v_peak_pct,h_peak_pct=h_peak_pct)
+            if not result.vertical_lines and not result.horizontal_lines:
+                QMessageBox.information(self, _("Info"), _("No table lines found. Try adjusting the thresholds."))
+                return
+            # Add to history
+            self.history_manager.add_operation(
+                combined,
+                _("Table Recognition"),
+                f"v_peak={v_peak_pct}%, h_peak={h_peak_pct}%, "
+                f"{len(result.vertical_lines)} vertical, {len(result.horizontal_lines)} horizontal lines")
+            # Show results
+            msg = f"{ _('Table grid detected') }: {len(result.vertical_lines)} { _('vertical') }, {len(result.horizontal_lines)} { _('horizontal lines') }"
+            self.statusbar.showMessage(msg)
+            # Detailed info message
+            result_msg = f"{ _('=== Table Grid Detection ===') }\n"
+            result_msg += f"{ _('Vertical Peak') }: {v_peak_pct}%, { _('Horizontal Peak') }: {h_peak_pct}%\n"
+            result_msg += result.get_line_info()
+            result_msg += f"\n\n{ _('Click on the image to view projection details') }"
+            QMessageBox.information(self, _("Table Recognition Result"), result_msg)
+        except Exception as e:
+            QMessageBox.critical(self, _("Error"), f"{ _('Table recognition failed') }: {str(e)}")
 
 
     def _on_image_clicked(self, x, y):
-        """Handle image click event.
-        Shows table info if click is on a table recognition result.
+        """Handle image click event to show projection details.
+        Layout: Image | Horizontal Projection | Row Regions | Vertical Projection per row
         """
-        # Check if we have table processor data
-        if hasattr(self, '_table_processor') and self._table_processor is not None:
-            processor = self._table_processor
-            tables = processor.get_tables()
-
-            if not tables:
-                return
-
-            # Build simple info message
-            info_msg = f"Clicked at ({x}, {y})\n\n"
-            info_msg += f"Detected {len(tables)} table(s)\n\n"
-
-            for t in tables:
-                if t.x <= x <= t.x + t.width and t.y <= y <= t.y + t.height:
-                    info_msg += f"Clicked on Table {t.table_id + 1}:\n"
-                    info_msg += f"  Rows: {t.row_count}\n"
-                    info_msg += f"  Cols: {t.col_count}\n"
-                    break
-
-            QMessageBox.information(self, _("Table Info"), info_msg)
-
+        # Use table controller to handle click
+        detail_msg = self._table_controller.handle_image_click(x, y, self)
+        if detail_msg and detail_msg != "No table recognition data available":
+            QMessageBox.information(self, _("Projection Detail"), detail_msg)

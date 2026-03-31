@@ -28,7 +28,7 @@ def vertical_projection(binary_image: np.ndarray) -> np.ndarray:
     """Calculate vertical projection (sum of pixels along columns).
 
     Args:
-        binary_image: Binary image (text is black=0, background is white=255)
+        binary_image: Binary image (text is black=255, background is white=0)
 
     Returns:
         Array of column sums
