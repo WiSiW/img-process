@@ -21,7 +21,7 @@ from PyQt6.QtGui import QAction, QIcon, QKeySequence, QPixmap, QColor
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread
 
 from ui.image_view import ImageViewWidget, ImageInfoWidget
-from ui.history_dialog import HistoryViewerDialog, ImageDetailDialog
+from ui.history import HistoryViewerDialog, ImageDetailDialog
 from ui.character_recognition import CharacterRecognitionDialog, CharacterRecognitionProcessor
 from ui.table_recognition_dialog import TableRecognitionDialog, TableRecognitionController
 from core.image_processor import ImageProcessor
