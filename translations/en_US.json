@@ -292,5 +292,19 @@
   "Horizontal lines": "Horizontal lines",
   "Table Recognition Result": "Table Recognition Result",
   "No table lines found. Try adjusting the thresholds.": "No table lines found. Try adjusting the thresholds.",
-  "table_recognition": "Table Recognition"
+  "table_recognition": "Table Recognition",
+  "Custom Projection": "Custom Projection",
+  "Custom projection analysis completed": "Custom projection analysis completed",
+  "Custom projection failed": "Custom projection failed",
+  "Interactive projection analysis": "Interactive projection analysis",
+  "Projection Type:": "Projection Type:",
+  "Peak Threshold:": "Peak Threshold:",
+  "Border Offset:": "Border Offset:",
+  "Secondary Peak:": "Secondary Peak:",
+  "Secondary projection enabled": "Secondary projection enabled",
+  "Selected region between lines {line_num} and {next_line_num}. Secondary projection enabled.": "Selected region between lines {line_num} and {next_line_num}. Secondary projection enabled.",
+  "Need at least 2 projection lines to select a region": "Need at least 2 projection lines to select a region",
+  "Click between two projection lines to select a region": "Click between two projection lines to select a region",
+  "Click on the image between two projection lines to perform secondary projection": "Click on the image between two projection lines to perform secondary projection",
+  "Reset to default settings": "Reset to default settings"
 }

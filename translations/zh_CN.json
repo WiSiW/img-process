@@ -292,5 +292,19 @@
   "Horizontal lines": "水平线",
   "Table Recognition Result": "表格识别结果",
   "No table lines found. Try adjusting the thresholds.": "未找到表格线。请尝试调整阈值。",
-  "table_recognition": "表格识别"
+  "table_recognition": "表格识别",
+  "Custom Projection": "自定义投影",
+  "Custom projection analysis completed": "自定义投影分析完成",
+  "Custom projection failed": "自定义投影失败",
+  "Interactive projection analysis": "交互式投影分析",
+  "Projection Type:": "投影类型:",
+  "Peak Threshold:": "峰值阈值:",
+  "Border Offset:": "边框偏移:",
+  "Secondary Peak:": "次级峰值:",
+  "Secondary projection enabled": "次级投影已启用",
+  "Selected region between lines {line_num} and {next_line_num}. Secondary projection enabled.": "已选择第{line_num}条和第{next_line_num}条线之间的区域。次级投影已启用。",
+  "Need at least 2 projection lines to select a region": "需要至少2条投影线才能选择区域",
+  "Click between two projection lines to select a region": "点击两条投影线之间的区域进行选择",
+  "Click on the image between two projection lines to perform secondary projection": "点击两条投影线之间的区域执行次级投影",
+  "Reset to default settings": "已重置为默认设置"
 }

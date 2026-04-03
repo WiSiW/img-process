@@ -24,6 +24,7 @@ from ui.image_view import ImageViewWidget, ImageInfoWidget
 from ui.history import HistoryViewerDialog, ImageDetailDialog
 from ui.character_recognition import CharacterRecognitionDialog, CharacterRecognitionProcessor
 from ui.table_recognition_dialog import TableRecognitionDialog, TableRecognitionController
+from ui.custom_projection_dialog import CustomProjectionDialog, CustomProjectionController
 from core.image_processor import ImageProcessor
 from core.operations import FilterType, EdgeType, MorphType, ColorSpace
 from core.history_manager import HistoryManager
@@ -474,6 +475,11 @@ class MainWindow(QMainWindow):
         self.btn_table_recognize = ProcessingButton("Table Recognition", "Detect table grid using projections")
         self.btn_table_recognize.clicked.connect(self._apply_table_recognition)
         ocr_layout.addWidget(self.btn_table_recognize, 4, 0, 1, 2)
+
+        # Custom projection button
+        self.btn_custom_projection = ProcessingButton("Custom Projection", "Custom Projection")
+        self.btn_custom_projection.clicked.connect(self._apply_custom_projection)
+        ocr_layout.addWidget(self.btn_custom_projection, 5, 0, 1, 2)
 
         ocr_group.setLayout(ocr_layout)
         button_layout.addWidget(ocr_group)
@@ -1673,6 +1679,39 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, _("Error"), f"{ _('Table recognition failed') }: {str(e)}")
 
+    def _apply_custom_projection(self):
+        """Open custom projection dialog for interactive projection analysis."""
+        image = self.history_manager.get_current_image()
+        if image is None:
+            QMessageBox.warning(self, _("Warning"), _("Please load an image first"))
+            return
+
+        try:
+            # Show custom projection dialog
+            dialog = CustomProjectionDialog(image, self)
+            result = dialog.exec()
+
+            if result == QDialog.DialogCode.Accepted:
+                # Get settings
+                settings = {
+                    'projection_type': dialog._projection_type,
+                    'peak_threshold': dialog._peak_threshold,
+                    'has_secondary': dialog._has_secondary_projection,
+                    'secondary_peak_threshold': dialog._secondary_peak_threshold if dialog._has_secondary_projection else None,
+                    'border_offset': dialog._border_offset if dialog._has_secondary_projection else None,
+                }
+
+                # Add to history (just log the operation, image not modified)
+                self.history_manager.add_operation(
+                    image.copy(),
+                    _("Custom Projection"),
+                    f"Type: {settings['projection_type']}, Peak: {settings['peak_threshold']}%"
+                )
+
+                self.statusbar.showMessage(_("Custom projection analysis completed"))
+
+        except Exception as e:
+            QMessageBox.critical(self, _("Error"), f"{ _('Custom projection failed') }: {str(e)}")
 
     def _on_image_clicked(self, x, y):
         """Handle image click event to show projection details.
