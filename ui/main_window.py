@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(_("PyQt6 Image Processor"))
+        self.setWindowTitle(_("OpenCV Image Processor"))
         self.setMinimumSize(1200, 800)
 
         self.history_manager = HistoryManager()
@@ -985,7 +985,7 @@ class MainWindow(QMainWindow):
     def _retranslate_ui(self):
         """Update all UI text after language change."""
         # Update window title
-        self.setWindowTitle(_("PyQt6 Image Processor"))
+        self.setWindowTitle(_("OpenCV Image Processor"))
 
         # Update menu titles
         menubar = self.menuBar()
@@ -1094,7 +1094,7 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         """Show about dialog."""
         QMessageBox.about(self, _("About"),
-            f"{_('PyQt6 Image Processor')}\n\n"
+            f"{_('OpenCV Image Processor')}\n\n"
             f"{_('A powerful image processing application built with PyQt6 and OpenCV.')}\n\n"
             f"{_('Features:')}\n"
             f"- {_('File upload and display')}\n"

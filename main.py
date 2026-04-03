@@ -1,5 +1,5 @@
 """
-Main entry point for the PyQt6 Image Processor application.
+Main entry point for the OpenCV Image Processor application.
 """
 import sys
 import os
@@ -31,7 +31,7 @@ def main():
     app.setFont(font)
 
     # Set application metadata
-    app.setApplicationName(_("PyQt6 Image Processor"))
+    app.setApplicationName(_("OpenCV Image Processor"))
     app.setApplicationVersion("1.0.0")
     app.setOrganizationName("ImageProcessor")
 

@@ -16,6 +16,8 @@ class HistoryTreeWidget(QWidget):
     def __init__(self, history_manager: HistoryManager, parent=None):
         super().__init__(parent)
         self.history_manager = history_manager
+        self._selected_node = None
+        self._node_widgets = {}  # Store node widgets for selection highlighting
         self._setup_ui()
 
     def _setup_ui(self):
@@ -53,6 +55,8 @@ class HistoryTreeWidget(QWidget):
             if item.widget():
                 item.widget().deleteLater()
 
+        self._node_widgets.clear()
+
         # Get all nodes
         nodes = self.history_manager.get_all_branches()
         current = self.history_manager.current
@@ -64,35 +68,54 @@ class HistoryTreeWidget(QWidget):
     def _add_node_to_tree(self, node: HistoryNode, depth: int, current: HistoryNode):
         """Recursively add nodes to tree."""
         # Create node widget
-        node_widget = self._create_node_widget(node, depth, node == current)
+        is_current = node == current
+        is_selected = self._selected_node and node.node_id == self._selected_node.node_id
+        node_widget = self._create_node_widget(node, depth, is_current, is_selected)
         self.tree_layout.insertWidget(self.tree_layout.count() - 1, node_widget)
+        self._node_widgets[node.node_id] = node_widget
 
         # Add children
         for child in node.children:
             self._add_node_to_tree(child, depth + 1, current)
 
-    def _create_node_widget(self, node: HistoryNode, depth: int, is_current: bool) -> QWidget:
+    def _create_node_widget(self, node: HistoryNode, depth: int, is_current: bool, is_selected: bool) -> QWidget:
         """Create a widget for a tree node."""
         widget = QWidget()
+        widget.node = node  # Store node reference
         layout = QHBoxLayout(widget)
         layout.setContentsMargins(depth * 30, 5, 10, 5)
 
         # Indentation indicator
         if depth > 0:
-            indent = QLabel("┌─")
+            indent = QLabel("└─")
             indent.setStyleSheet("color: #666666;")
             layout.addWidget(indent)
+
+        # Determine colors based on state
+        if is_selected:
+            bg_color = "#5a7d9d"  # Selected color
+            text_color = "#ffffff"
+            font_weight = "bold"
+        elif is_current:
+            bg_color = "#4a90d9"  # Current node color
+            text_color = "#ffffff"
+            font_weight = "bold"
+        else:
+            bg_color = "#2d2d2d"
+            text_color = "#cccccc"
+            font_weight = "normal"
 
         # Info
         info = QLabel(f"{_(node.operation_name)} • {node.timestamp}")
         info.setStyleSheet(f"""
             QLabel {{
-                color: {'#4a90d9' if is_current else '#cccccc'};
-                font-weight: {'bold' if is_current else 'normal'};
+                color: {text_color};
+                font-weight: {font_weight};
                 font-size: 12px;
                 padding: 8px;
-                background-color: {'#3d3d3d' if is_current else '#2d2d2d'};
+                background-color: {bg_color};
                 border-radius: 4px;
+                border: {'2px solid #7aaddd' if is_selected else '1px solid #505050'};
             }}
         """)
         layout.addWidget(info)
@@ -100,6 +123,21 @@ class HistoryTreeWidget(QWidget):
 
         # Make clickable
         widget.setCursor(Qt.CursorShape.PointingHandCursor)
-        widget.mousePressEvent = lambda e, n=node: self.node_selected.emit(n)
+        widget.mousePressEvent = lambda e, n=node: self._on_node_clicked(n)
 
         return widget
+
+    def _on_node_clicked(self, node: HistoryNode):
+        """Handle node click - just select, don't switch."""
+        self._selected_node = node
+        self.node_selected.emit(node)
+        self.refresh()  # Refresh to show selection highlight
+
+    def get_selected_node(self) -> HistoryNode:
+        """Get the currently selected node."""
+        return self._selected_node
+
+    def clear_selection(self):
+        """Clear the current selection."""
+        self._selected_node = None
+        self.refresh()

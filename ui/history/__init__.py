@@ -6,13 +6,14 @@ This module provides functionality for:
 - Displaying image thumbnails with operation info
 - Viewing detailed image statistics and info
 - Navigating through history nodes
+- Exporting operation history
 """
 
 from .models import HistoryViewConfig
 from .thumbnail_widget import HistoryThumbnailWidget
 from .detail_dialog import ImageDetailDialog
 from .tree_widget import HistoryTreeWidget
-from .viewer_dialog import HistoryViewerDialog
+from .viewer_dialog import HistoryViewerDialog, HistoryTreeDialog
 
 __all__ = [
     'HistoryViewConfig',
@@ -20,4 +21,5 @@ __all__ = [
     'ImageDetailDialog',
     'HistoryTreeWidget',
     'HistoryViewerDialog',
+    'HistoryTreeDialog',
 ]
